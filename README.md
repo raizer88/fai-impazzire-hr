@@ -85,6 +85,11 @@ scritti nel file dello script né nel repo**. Se hai attivato la sincronizzazion
   vista elenco (`/jobs/search-results/…`), compresi gli annunci con **Candidatura semplice** (Easy Apply).
   Nella vista elenco il pulsante compare solo nel pannello dell'annuncio selezionato, nella riga
   **Candidati / Candidatura semplice · Salva**, non sulle card della lista.
+- Lo script viene caricato su **tutte le pagine LinkedIn**: LinkedIn è una SPA e, navigando da feed o
+  altre pagine a un annuncio, il documento non viene ricaricato e Tampermonkey non inietterebbe lo
+  script su un cambio di URL. Pulsante e pannello compaiono comunque solo sulle pagine `/jobs/…`.
+  Se il pulsante ancora non c'è, ricarica la pagina (F5) e controlla che lo script sia abilitato nel
+  pannello di Tampermonkey.
 - Lo script **non invia mai** la segnalazione da solo e **non** spunta la casella "segnalatore
   attendibile DSA": quella resta come la lasci tu. Spunta solo la conferma finale di accuratezza.
 - LinkedIn cambia spesso il suo HTML: lo script cerca gli elementi per testo visibile e
@@ -162,6 +167,10 @@ etc.) the values may sync across your devices. Click **Save** to store them.
 - Works on **job pages** with the detail panel: both the detail page (`/jobs/view/…`) and the list view
   (`/jobs/search-results/…`), including **Easy Apply** jobs. In the list view the button appears only
   in the selected job's panel, in the **Apply / Easy Apply · Save** row, not on the job cards.
+- The script loads on **every LinkedIn page**: LinkedIn is a SPA, so navigating from the feed or other
+  pages to a job does not reload the document, and Tampermonkey would not inject the script on a URL
+  change. The button and panel still appear only on `/jobs/…` pages. If the button is still missing,
+  reload the page (F5) and check that the script is enabled in the Tampermonkey panel.
 - The script **never submits** the report on its own and **never** ticks the "trusted flagger (DSA)"
   box: that one stays as you leave it. It ticks only the final accuracy confirmation.
 - LinkedIn changes its HTML often: the script looks elements up by visible text and `aria-label`,

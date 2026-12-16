@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         LinkedIn – Segnala offerta di lavoro (contenuto illegale)
 // @namespace    https://github.com/raizer88/fai-impazzire-hr
-// @version      2.1.2
+// @version      2.1.3
 // @description  Pulsante nella riga "Candidati / Salva" dell'annuncio (vista dettaglio e vista elenco): apre la segnalazione, sceglie "Contenuto illegale" e compila il modulo. Si ferma PRIMA dell'invio.
 // @author       raizer88
-// @match        *://*.linkedin.com/jobs/*
+// @match        *://*.linkedin.com/*
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -19,7 +19,11 @@
 /*
  * Come funziona
  * -------------
- * Sulle pagine /jobs/* (dettaglio /jobs/view/<id> e vista elenco
+ * Lo script viene caricato su TUTTE le pagine linkedin.com (serve perché
+ * LinkedIn è una SPA: navigando da /feed o da un'altra pagina a un annuncio
+ * il documento non viene ricaricato e Tampermonkey non inietta gli script su
+ * un cambio di URL "pushState"). L'interfaccia (pulsante e pannello) viene
+ * creata solo sulle pagine /jobs/* (dettaglio /jobs/view/<id> e vista elenco
  * /jobs/search-results/ con un annuncio selezionato):
  *  1. aggiunge un pulsante "⚑ Segnala (auto)" nella riga dei pulsanti
  *     "Candidati" / "Salva" (se quella riga non si trova, ripiega accanto
@@ -52,6 +56,10 @@
  * vivo. Se un passaggio si ferma, guarda il messaggio nel pannello/toast.
  *
  * Cronologia:
+ *  v2.1.3 — @match esteso a tutto linkedin.com perché LinkedIn è una SPA:
+ *           partendo da /feed o simili e navigando a un annuncio, con il
+ *           match ristretto a /jobs/* lo script non veniva più iniettato.
+ *           Pulsante e pannello restano creati solo sulle pagine /jobs/*.
  *  v2.1.2 — niente più innerHTML: LinkedIn impone i Trusted Types e
  *           l'assegnazione bloccava lo script prima di inserire il pulsante.
  *           Un errore nel primo inserimento non ferma più l'avvio.
@@ -933,13 +941,35 @@
   }
 
   // --------------------------------- avvio ----------------------------------
-  function init() {
-    buildPanel();
+  // Su tutte le pagine LinkedIn lo script è caricato (SPA), ma pannello e
+  // pulsante devono esistere solo sulle pagine /jobs/*.
+  function syncUi() {
+    if (!isJobsPage()) {
+      const old = document.getElementById(BTN_ID);
+      if (old) old.remove();
+      const fab = document.getElementById(FAB_ID);
+      if (fab) fab.style.display = 'none';
+      const panel = document.getElementById(PANEL_ID);
+      if (panel && panel.style.display !== 'none') {
+        panel.style.display = 'none';
+        panel.hidden = true;
+      }
+      return;
+    }
+    buildPanel(); // ricrea pannello e FAB se LinkedIn li ha rimossi
+    const fab = document.getElementById(FAB_ID);
+    if (fab) fab.style.display = '';
     try { injectButton(); } catch (e) { console.error('[SegnalaLinkedIn] inserimento pulsante:', e); }
+  }
+
+  function init() {
+    ensureStyle();
+    syncUi();
     if (typeof GM_registerMenuCommand === 'function') {
       GM_registerMenuCommand('Configura segnalazione LinkedIn…', () => togglePanel());
     }
-    // LinkedIn è una SPA: il pulsante va reinserito quando React ridisegna la pagina.
+    // LinkedIn è una SPA: il pulsante va reinserito quando React ridisegna la
+    // pagina o quando la navigazione interna porta a /jobs/*.
     let scheduled = false;
     const recheck = () => {
       if (scheduled) return;
@@ -947,16 +977,16 @@
       setTimeout(() => {
         scheduled = false;
         ensureStyle();
-        buildPanel(); // ricrea anche il FAB se LinkedIn lo ha rimosso
-        injectButton();
+        syncUi();
       }, 250);
     };
     new MutationObserver(recheck).observe(document.body, { childList: true, subtree: true });
     setInterval(() => {
       // Rete di sicurezza (non è il meccanismo principale: quello è il
       // MutationObserver): ricontrolla anche se il pulsante esiste, così
-      // viene riposizionato se è rimasto in una riga vecchia.
-      if (isJobsPage()) injectButton();
+      // viene riposizionato se è rimasto in una riga vecchia; e su una
+      // navigazione SPA porta a /jobs/* crea pannello e pulsante.
+      syncUi();
     }, 3000);
     console.info('[SegnalaLinkedIn] attivo su ' + window.location.pathname);
   }
