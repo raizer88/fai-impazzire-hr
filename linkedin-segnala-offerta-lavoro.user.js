@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinkedIn – Segnala offerta di lavoro (contenuto illegale)
 // @namespace    https://github.com/raizer88/fai-impazzire-hr
-// @version      2.1.3
+// @version      2.1.4
 // @description  Pulsante nella riga "Candidati / Salva" dell'annuncio (vista dettaglio e vista elenco): apre la segnalazione, sceglie "Contenuto illegale" e compila il modulo. Si ferma PRIMA dell'invio.
 // @author       raizer88
 // @match        *://*.linkedin.com/*
@@ -56,6 +56,10 @@
  * vivo. Se un passaggio si ferma, guarda il messaggio nel pannello/toast.
  *
  * Cronologia:
+ *  v2.1.4 — fix per quando si è scorso l'annuncio (header compatto sticky):
+ *           niente scrollIntoView se l'elemento è già in vista, voce di menu
+ *           cercata anche con etichette alternative, e se il primo ⋯ non apre
+ *           il menu giusto si prova quello dell'altro header dell'annuncio.
  *  v2.1.3 — @match esteso a tutto linkedin.com perché LinkedIn è una SPA:
  *           partendo da /feed o simili e navigando a un annuncio, con il
  *           match ristretto a /jobs/* lo script non veniva più iniettato.
@@ -111,7 +115,14 @@
   const TOAST_ID = 'tm-li-segnala-toast';
   const STYLE_ID = 'tm-li-segnala-style';
   const STEP_TIMEOUT = 9000;
-  const MENU_ITEMS = ['Segnala offerta di lavoro', 'Report this job', 'Segnala annuncio'];
+  const MENU_ITEMS = [
+    'Segnala offerta di lavoro',
+    'Segnala questa offerta di lavoro',
+    'Segnala questo annuncio',
+    'Segnala annuncio',
+    'Report this job',
+    'Report job',
+  ];
 
   let running = false;
   let toastTimer = null;
@@ -173,9 +184,25 @@
     }
   }
 
+  function isInViewport(el) {
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return false;
+    return (
+      r.bottom > 0 &&
+      r.right > 0 &&
+      r.top < (window.innerHeight || document.documentElement.clientHeight) &&
+      r.left < (window.innerWidth || document.documentElement.clientWidth)
+    );
+  }
+
   function clickEl(el) {
     if (!el) throw new Error('elemento da cliccare mancante');
-    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+    // Non forzare lo scroll se l'elemento è già in vista: sull'header sticky
+    // (quando si è scorso l'annuncio) scrollIntoView può far sparire o
+    // ricreare l'elemento mentre il menu si apre, e il clic andrebbe perso.
+    if (!isInViewport(el)) {
+      try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+    }
     try { el.focus({ preventScroll: true }); } catch (e) {}
     el.click();
   }
@@ -207,6 +234,21 @@
       el.getAttribute('role') === 'option' ? 3 : 4;
     hit.sort((a, b) => prio(a) - prio(b));
     return hit[0];
+  }
+
+  // Voce "Segnala offerta di lavoro" nel menu dell'annuncio: alcune versioni
+  // del menu usano "Segnala questa offerta di lavoro" o varianti simili.
+  function findReportMenuItem() {
+    const exact = findByExactText(document, MENU_ITEMS);
+    if (exact) return exact;
+    const sel = 'button, a, [role="button"], [role="menuitem"], [role="menuitemradio"], [role="option"], li, label';
+    const els = Array.from(document.querySelectorAll(sel));
+    return els.find((el) => {
+      if (!isVisible(el)) return false;
+      const t = norm(el.textContent);
+      if (!t || t.length > 80) return false;
+      return /segnala.*(offerta|annuncio)|report (this )?job/.test(t);
+    }) || null;
   }
 
   // Etichetta del pulsante costruita via DOM: con i Trusted Types attivi
@@ -477,12 +519,12 @@
     return document.querySelector('h1');
   }
 
-  function findMoreButton() {
-    // Dagli HTML salvati: il ⋯ dell'annuncio ha aria-label "Altre opzioni".
-    // Anche le card dei lavori simili hanno "Altre opzioni", ma stanno dentro
-    // un <a> e in un altro contenitore: si sceglie il ⋯ che condivide il
-    // contenitore locale con "Candidati" / col titolo annuncio.
-    const cands = Array.from(document.querySelectorAll('button, [role="button"]')).filter((el) => {
+  // Dagli HTML salvati: il ⋯ dell'annuncio ha aria-label "Altre opzioni".
+  // Anche le card della lista e i lavori simili hanno "Altre opzioni": si
+  // sceglie il ⋯ che condivide il contenitore locale con "Salva"/"Candidati"
+  // o col titolo dell'annuncio.
+  function collectMoreButtons() {
+    return Array.from(document.querySelectorAll('button, [role="button"]')).filter((el) => {
       if (!isVisible(el) || el.id === BTN_ID) return false;
       const label = norm(el.getAttribute('aria-label') || el.getAttribute('title') || '');
       const text = norm(el.textContent);
@@ -491,27 +533,52 @@
         ['⋯', '...', '…', '•••'].indexOf(text) !== -1
       );
     });
-    if (!cands.length) return null;
+  }
 
+  function findMoreNear(anchor, cands) {
+    let anc = anchor;
+    for (let i = 0; i < 8 && anc; i++) {
+      const hits = cands.filter((c) => anc.contains(c));
+      const good = hits.find((c) => !c.closest('a')) || hits[0];
+      if (good) return good;
+      anc = anc.parentElement;
+    }
+    return null;
+  }
+
+  function findMoreButton() {
+    const cands = collectMoreButtons();
+    if (!cands.length) return null;
     // "Salva" è sempre nel pannello dell'annuncio (anche con Easy Apply):
     // è l'àncora più affidabile per arrivare al ⋯ di quel pannello.
     const anchors = [findSaveButton(document), findApplyEl(), findJobTitleEl(), document.querySelector('h1')].filter(Boolean);
     for (const anchor of anchors) {
-      let anc = anchor;
-      for (let i = 0; i < 8 && anc; i++) {
-        const hits = cands.filter((c) => anc.contains(c));
-        const good = hits.find((c) => !c.closest('a')) || hits[0];
-        if (good) return good;
-        anc = anc.parentElement;
-      }
+      const c = findMoreNear(anchor, cands);
+      if (c) return c;
     }
     return cands.find((c) => !c.closest('a')) || cands[0];
   }
 
-  // Pulsante "Salva" dell'annuncio (aria-label "Salva l'offerta di lavoro").
-  function findSaveButton(scope) {
+  // Tutti i ⋯ dei vari header dell'annuncio: quando si è scorso, LinkedIn
+  // tiene in pagina sia l'header completo sia quello compatto/sticky.
+  function findMoreCandidates() {
+    const cands = collectMoreButtons();
+    if (!cands.length) return [];
+    const out = [];
+    for (const save of findSaveButtons(document)) {
+      const c = findMoreNear(save, cands);
+      if (c && out.indexOf(c) === -1) out.push(c);
+    }
+    const first = findMoreButton();
+    if (first && out.indexOf(first) === -1) out.unshift(first);
+    return out;
+  }
+
+  // Pulsanti "Salva" dell'annuncio (aria-label "Salva l'offerta di lavoro").
+  // Possono essere due: header completo + header compatto sticky.
+  function findSaveButtons(scope) {
     const els = Array.from(scope.querySelectorAll('button, a'));
-    return els.find((el) => {
+    return els.filter((el) => {
       if (!isVisible(el)) return false;
       // Escludi i pulsanti della nostra UI (il pannello ha un "Salva").
       if (el.closest('#' + PANEL_ID) || el.id === FAB_ID) return false;
@@ -524,7 +591,11 @@
         label.indexOf('save this job') === 0 ||
         label.indexOf('save job') === 0
       );
-    }) || null;
+    });
+  }
+
+  function findSaveButton(scope) {
+    return findSaveButtons(scope)[0] || null;
   }
 
   // Trova lo "slot" del pulsante e la riga che lo contiene: normalmente il
@@ -836,16 +907,32 @@
         await sleep(300);
       }
 
-      let item = findByExactText(document, MENU_ITEMS);
+      let item = findReportMenuItem();
       if (!item) {
         setStatus('1/6 — Apro il menu ⋯ dell\'annuncio…');
-        const more = await waitFor(() => findMoreButton(), 'pulsante ⋯ (menu azioni)');
-        clickEl(more);
-        setStatus('2/6 — Seleziono "Segnala offerta di lavoro"…');
-        item = await waitFor(
-          () => findByExactText(document, MENU_ITEMS),
-          'voce "Segnala offerta di lavoro" nel menu'
-        );
+        const candidates = findMoreCandidates();
+        if (!candidates.length) {
+          const more = await waitFor(() => findMoreButton(), 'pulsante ⋯ (menu azioni)');
+          candidates.push(more);
+        }
+        // Normalmente il primo ⋯ è quello giusto. Se il suo menu non contiene
+        // la voce (per esempio quando si è scorsi e l'header sticky ha un menu
+        // diverso), chiudo con Esc e provo il ⋯ dell'altro header dell'annuncio.
+        for (let i = 0; i < candidates.length && !item; i++) {
+          try {
+            clickEl(candidates[i]);
+            setStatus('2/6 — Seleziono "Segnala offerta di lavoro"…');
+            item = await waitFor(() => findReportMenuItem(), 'voce "Segnala offerta di lavoro" nel menu', 4000);
+          } catch (e) {
+            item = null;
+            try {
+              document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+            } catch (e2) { /* niente */ }
+            await sleep(200);
+          }
+        }
+        if (!item) throw new Error('timeout: non trovato — voce "Segnala offerta di lavoro" nel menu');
       } else {
         setStatus('2/6 — Seleziono "Segnala offerta di lavoro"…');
       }
